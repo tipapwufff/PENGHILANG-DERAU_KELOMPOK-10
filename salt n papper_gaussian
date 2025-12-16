@@ -1,0 +1,629 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from PIL import Image
+import os
+import random
+import math
+
+class ImageNoiseFilter:
+    def __init__(self):
+        self.images = {}
+        self.image_counter = 0
+
+    def load_image(self, image_path, name):
+        """Memuat citra dari file"""
+        try:
+            img = Image.open(image_path)
+            img_array = np.array(img)
+
+            # citra RGB (3 channel)
+            if len(img_array.shape) == 2:
+                # Jika grayscale, konversi ke RGB
+                img_array = np.stack([img_array, img_array, img_array], axis=2)
+            elif img_array.shape[2] == 4:
+                # Jika RGBA, buang alpha channel
+                img_array = img_array[:, :, :3]
+
+            self.images[name] = {
+                'original': img_array,
+                'grayscale': self.rgb_to_grayscale(img_array)
+            }
+            print(f"Citra '{name}' berhasil dimuat: {img_array.shape}")
+        except Exception as e:
+            print(f"Error loading {image_path}: {e}")
+            raise
+
+    def rgb_to_grayscale(self, img):
+        """Konversi RGB ke Grayscale secara manual tanpa library"""
+        if len(img.shape) == 2:
+            return img
+
+        height, width = img.shape[0], img.shape[1]
+        gray = np.zeros((height, width), dtype=np.float64)
+
+        print(f"   Converting to grayscale: {height}x{width} pixels...")
+
+        # Formula manual: 0.299*R + 0.587*G + 0.114*B
+        for i in range(height):
+            for j in range(width):
+                r = float(img[i, j, 0])
+                g = float(img[i, j, 1])
+                b = float(img[i, j, 2])
+                gray[i, j] = 0.299 * r + 0.587 * g + 0.114 * b
+
+        return gray.astype(np.uint8)
+
+    def add_salt_pepper_noise(self, img, noise_level):
+        """
+        Menambahkan derau Salt and Pepper secara manual
+        noise_level: proporsi piksel yang terkena derau (0-1)
+        """
+        noisy_img = img.copy()
+        height, width = img.shape[0], img.shape[1]
+
+        # Hitung jumlah piksel yang akan terkena noise
+        total_pixels = height * width
+        num_salt = int(noise_level * total_pixels * 0.5)
+        num_pepper = int(noise_level * total_pixels * 0.5)
+
+        print(f"      → Adding {num_salt} salt + {num_pepper} pepper dari {total_pixels} piksel ({noise_level*100:.1f}%)")
+
+        # List koordinat unik untuk menghindari duplikasi
+        all_coords = []
+        for i in range(height):
+            for j in range(width):
+                all_coords.append((i, j))
+
+        # Shuffle koordinat secara manual (Fisher-Yates algorithm)
+        for i in range(len(all_coords) - 1, 0, -1):
+            j = int(random.random() * (i + 1))
+            all_coords[i], all_coords[j] = all_coords[j], all_coords[i]
+
+        # Penambahan Salt (putih - 255)
+        for idx in range(num_salt):
+            y, x = all_coords[idx]
+
+            if len(img.shape) == 2:  # Grayscale
+                noisy_img[y, x] = 255
+            else:  # Color
+                noisy_img[y, x, 0] = 255
+                noisy_img[y, x, 1] = 255
+                noisy_img[y, x, 2] = 255
+
+        # Penambahan Pepper (hitam - 0)
+        for idx in range(num_salt, num_salt + num_pepper):
+            y, x = all_coords[idx]
+
+            if len(img.shape) == 2:  # Grayscale
+                noisy_img[y, x] = 0
+            else:  # Color
+                noisy_img[y, x, 0] = 0
+                noisy_img[y, x, 1] = 0
+                noisy_img[y, x, 2] = 0
+
+        return noisy_img
+
+    def box_muller_transform(self, mean=0.0, std=1.0):
+        """
+        Implementasi manual Box-Muller transform untuk generate Gaussian random number
+        Mengubah uniform random menjadi Gaussian distribution
+        """
+        # Generate dua uniform random number [0,1]
+        u1 = random.random()
+        u2 = random.random()
+
+        # Menghindari log(0)
+        while u1 == 0.0:
+            u1 = random.random()
+
+        # Box-Muller formula
+        z0 = math.sqrt(-2.0 * math.log(u1)) * math.cos(2.0 * math.pi * u2)
+
+        # Scale dengan mean dan std
+        return mean + z0 * std
+
+    def add_gaussian_noise(self, img, mean=0, std=25):
+        """
+        Menambahkan derau Gaussian secara manual menggunakan Box-Muller transform
+        mean: rata-rata derau
+        std: standar deviasi derau
+        """
+        noisy_img = img.copy().astype(np.float64)
+        height, width = img.shape[0], img.shape[1]
+
+        print(f"      → Adding Gaussian noise (std={std}) to {height*width} pixels...")
+
+        if len(img.shape) == 2:  # Grayscale
+            for i in range(height):
+                for j in range(width):
+                    # Generate Gaussian noise manual
+                    noise = self.box_muller_transform(mean, std)
+                    noisy_value = noisy_img[i, j] + noise
+
+                    # Clip ke range [0, 255]
+                    if noisy_value < 0:
+                        noisy_value = 0
+                    elif noisy_value > 255:
+                        noisy_value = 255
+
+                    noisy_img[i, j] = noisy_value
+        else:  # Color
+            for i in range(height):
+                for j in range(width):
+                    for c in range(3):  # RGB channels
+                        # Generate Gaussian noise manual
+                        noise = self.box_muller_transform(mean, std)
+                        noisy_value = noisy_img[i, j, c] + noise
+
+                        # Clip ke range [0, 255]
+                        if noisy_value < 0:
+                            noisy_value = 0
+                        elif noisy_value > 255:
+                            noisy_value = 255
+
+                        noisy_img[i, j, c] = noisy_value
+
+        return noisy_img.astype(np.uint8)
+
+    def manual_sort(self, arr):
+        """Implementasi manual sorting (Bubble Sort) untuk median"""
+        n = len(arr)
+        sorted_arr = arr.copy()
+
+        for i in range(n):
+            for j in range(0, n-i-1):
+                if sorted_arr[j] > sorted_arr[j+1]:
+                    # Swap
+                    sorted_arr[j], sorted_arr[j+1] = sorted_arr[j+1], sorted_arr[j]
+
+        return sorted_arr
+
+    def manual_min(self, arr):
+        """Implementasi manual untuk mencari minimum"""
+        min_val = arr[0]
+        for val in arr:
+            if val < min_val:
+                min_val = val
+        return min_val
+
+    def manual_max(self, arr):
+        """Implementasi manual untuk mencari maximum"""
+        max_val = arr[0]
+        for val in arr:
+            if val > max_val:
+                max_val = val
+        return max_val
+
+    def manual_mean(self, arr):
+        """Implementasi manual untuk mencari mean"""
+        total = 0.0
+        for val in arr:
+            total += val
+        return total / len(arr)
+
+    def manual_median(self, arr):
+        """Implementasi manual untuk mencari median"""
+        sorted_arr = self.manual_sort(arr)
+        n = len(sorted_arr)
+
+        if n % 2 == 0:
+            # Jika genap, ambil rata-rata dua nilai tengah
+            return (sorted_arr[n//2 - 1] + sorted_arr[n//2]) / 2.0
+        else:
+            # Jika ganjil, ambil nilai tengah
+            return sorted_arr[n//2]
+
+    def apply_filter(self, img, filter_type, window_size=3):
+        """
+        Implementasi manual filter tanpa library
+        filter_type: 'min', 'max', 'median', 'mean'
+        window_size: ukuran window (harus ganjil)
+        """
+        if len(img.shape) == 3:
+            # Untuk citra berwarna
+            filtered_img = np.zeros_like(img)
+            for c in range(img.shape[2]):
+                filtered_img[:,:,c] = self._apply_filter_2d(img[:,:,c], filter_type, window_size)
+            return filtered_img
+        else:
+            return self._apply_filter_2d(img, filter_type, window_size)
+
+    def _apply_filter_2d(self, img, filter_type, window_size):
+        """Implementasi filter untuk citra 2D (grayscale atau single channel)"""
+        height, width = img.shape
+        pad = window_size // 2
+        filtered_img = np.zeros_like(img)
+
+        # Padding manual dengan replikasi tepi
+        padded_img = np.zeros((height + 2*pad, width + 2*pad), dtype=img.dtype)
+
+        # Copy citra asli ke tengah
+        padded_img[pad:pad+height, pad:pad+width] = img
+
+        # Replikasi tepi - atas dan bawah
+        for i in range(pad):
+            padded_img[i, pad:pad+width] = img[0, :]
+            padded_img[pad+height+i, pad:pad+width] = img[height-1, :]
+
+        # Replikasi tepi - kiri dan kanan
+        for j in range(pad):
+            padded_img[:, j] = padded_img[:, pad]
+            padded_img[:, pad+width+j] = padded_img[:, pad+width-1]
+
+        # Aplikasikan filter
+        for i in range(height):
+            for j in range(width):
+                window = []
+                for wi in range(window_size):
+                    for wj in range(window_size):
+                        window.append(float(padded_img[i+wi, j+wj]))
+
+                # Penerapan filter
+                if filter_type == 'min':
+                    filtered_img[i, j] = self.manual_min(window)
+                elif filter_type == 'max':
+                    filtered_img[i, j] = self.manual_max(window)
+                elif filter_type == 'median':
+                    filtered_img[i, j] = self.manual_median(window)
+                elif filter_type == 'mean':
+                    filtered_img[i, j] = self.manual_mean(window)
+
+        return filtered_img.astype(np.uint8)
+
+    def calculate_mse(self, original, filtered):
+        """Menghitung Mean Squared Error secara manual"""
+        height, width = original.shape[0], original.shape[1]
+
+        if len(original.shape) == 2:  # Grayscale
+            total_error = 0.0
+            for i in range(height):
+                for j in range(width):
+                    diff = float(original[i, j]) - float(filtered[i, j])
+                    total_error += diff * diff
+
+            mse = total_error / (height * width)
+        else:  # Color
+            total_error = 0.0
+            for i in range(height):
+                for j in range(width):
+                    for c in range(3):
+                        diff = float(original[i, j, c]) - float(filtered[i, j, c])
+                        total_error += diff * diff
+
+            mse = total_error / (height * width * 3)
+
+        return mse
+
+    def calculate_psnr(self, original, filtered):
+        """Menghitung Peak Signal-to-Noise Ratio secara manual"""
+        mse = self.calculate_mse(original, filtered)
+
+        if mse == 0:
+            return float('inf')
+
+        max_pixel = 255.0
+        psnr = 20 * math.log10(max_pixel / math.sqrt(mse))
+        return psnr
+
+    def save_image(self, img, filename):
+        """Menyimpan citra"""
+        try:
+            if len(img.shape) == 2:  # Grayscale
+                Image.fromarray(img.astype(np.uint8)).save(filename)
+            else:  # Color
+                Image.fromarray(img.astype(np.uint8)).save(filename)
+            self.image_counter += 1
+            print(f"      [{self.image_counter}]  Saved: {filename}")
+        except Exception as e:
+            print(f"       Error saving {filename}: {e}")
+
+    def run_complete_experiment(self, output_dir='output_images'):
+        """
+        Menjalankan eksperimen lengkap dan menghasilkan 64 citra HASIL FILTER
+
+        Alur:
+        1. 2 citra (landscape, portrait)
+        2. Masing-masing dikonversi ke grayscale → 4 citra
+        3. Setiap citra diberi 4 jenis noise (SP 5%, SP 15%, G std=15, G std=35) → 16 citra noisy
+        4. Setiap citra berderau difilter dengan 4 filter (min, max, median, mean) → 64 citra HASIL
+        """
+
+        if not os.path.exists(output_dir):
+            os.makedirs(output_dir)
+
+        print("\n" + "="*80)
+        print("MEMULAI EKSPERIMEN - MENGHASILKAN 64 CITRA HASIL FILTER")
+        print("="*80)
+
+        self.image_counter = 0
+        results_data = []
+
+        # Parameter noise - 2 tingkat untuk setiap jenis
+        noise_configs = [
+            ('salt_pepper', 0.05, 'SP_5pct'),
+            ('salt_pepper', 0.15, 'SP_15pct'),
+            ('gaussian', 15, 'Gauss_std15'),
+            ('gaussian', 35, 'Gauss_std35')
+        ]
+
+        filter_types = ['min', 'max', 'median', 'mean']
+        window_size = 3
+
+        # Loop untuk setiap citra (landscape dan portrait)
+        for img_name in sorted(self.images.keys()):
+            print(f"\n{'='*80}")
+            print(f" Processing: {img_name.upper()}")
+            print(f"{'='*80}")
+
+            # Loop untuk color dan grayscale
+            for img_type in ['color', 'grayscale']:
+                if img_type == 'color':
+                    original_img = self.images[img_name]['original'].copy()
+                else:
+                    original_img = self.images[img_name]['grayscale'].copy()
+
+                print(f"\n  Type: {img_type.upper()} - Shape: {original_img.shape}")
+
+                # Loop untuk setiap konfigurasi noise
+                for noise_idx, (noise_type, noise_param, noise_label) in enumerate(noise_configs):
+                    print(f"    Noise {noise_idx+1}/4: {noise_label}")
+
+                    # Tambahkan noise - BUAT COPY BARU SETIAP KALI
+                    if noise_type == 'salt_pepper':
+                        noisy_img = self.add_salt_pepper_noise(original_img.copy(), noise_param)
+                    else:  # gaussian
+                        noisy_img = self.add_gaussian_noise(original_img.copy(), std=noise_param)
+
+                    noisy_mse = self.calculate_mse(original_img, noisy_img)
+                    noisy_psnr = self.calculate_psnr(original_img, noisy_img)
+
+                    print(f"      → Noisy MSE: {noisy_mse:.2f}, PSNR: {noisy_psnr:.2f} dB")
+
+                    # Loop untuk setiap filter
+                    for filt_idx, filt in enumerate(filter_types):
+                        print(f"       Filter {filt_idx+1}/4: {filt.upper()} (window {window_size}x{window_size})...")
+
+                        # Aplikasikan filter PADA CITRA NOISY
+                        filtered_img = self.apply_filter(noisy_img.copy(), filt, window_size)
+
+                        # Hitung MSE dan PSNR terhadap citra ORIGINAL
+                        mse = self.calculate_mse(original_img, filtered_img)
+                        psnr = self.calculate_psnr(original_img, filtered_img)
+
+                        print(f"         → Filtered MSE: {mse:.2f}, PSNR: {psnr:.2f} dB")
+
+                        # Generate filename untuk hasil filter
+                        filename = f"{img_name}_{img_type}_{noise_label}_{filt}_filter.png"
+                        filepath = os.path.join(output_dir, filename)
+
+                        # Simpan citra hasil filter
+                        self.save_image(filtered_img, filepath)
+
+                        # Simpan data untuk analisis
+                        results_data.append({
+                            'image': img_name,
+                            'type': img_type,
+                            'noise': noise_label,
+                            'filter': filt,
+                            'noisy_mse': noisy_mse,
+                            'noisy_psnr': noisy_psnr,
+                            'filtered_mse': mse,
+                            'filtered_psnr': psnr,
+                            'filename': filename
+                        })
+
+        print(f"\n{'='*80}")
+        print(f" SELESAI! Total {self.image_counter} citra hasil filter telah disimpan")
+        print(f"   - Folder '{output_dir}': 64 citra hasil filter")
+        print(f"{'='*80}\n")
+
+        return results_data
+
+    def print_results_table(self, results_data):
+        """Mencetak tabel hasil percobaan"""
+        print("\n" + "="*100)
+        print(" TABEL HASIL PERCOBAAN")
+        print("="*100)
+
+        # Group by image and type
+        for img_name in ['landscape', 'portrait']:
+            print(f"\n{'='*100}")
+            print(f" {img_name.upper()}")
+            print(f"{'='*100}")
+
+            for img_type in ['color', 'grayscale']:
+                print(f"\n   {img_type.upper()}:")
+
+                # Filter data untuk image dan type ini
+                filtered_data = [d for d in results_data if d['image'] == img_name and d['type'] == img_type]
+
+                # Group by noise
+                noise_types = ['SP_5pct', 'SP_15pct', 'Gauss_std15', 'Gauss_std35']
+
+                for noise in noise_types:
+                    noise_data = [d for d in filtered_data if d['noise'] == noise]
+
+                    if noise_data:
+                        print(f"\n    {'─'*90}")
+                        print(f"     {noise}:")
+                        print(f"    Noisy Image → MSE: {noise_data[0]['noisy_mse']:.2f}, PSNR: {noise_data[0]['noisy_psnr']:.2f} dB")
+                        print(f"    {'─'*90}")
+                        print(f"    {'Filter':<12} {'MSE':<12} {'PSNR (dB)':<12} {'Rank':<8} {'Filename'}")
+                        print(f"    {'-'*90}")
+
+                        # Sort by MSE (lower is better)
+                        noise_data.sort(key=lambda x: x['filtered_mse'])
+
+                        for rank, data in enumerate(noise_data, 1):
+                            rank_symbol = '1' if rank == 1 else '2' if rank == 2 else '3' if rank == 3 else '  '
+                            print(f"    {data['filter'].capitalize():<12} {data['filtered_mse']:<12.2f} {data['filtered_psnr']:<12.2f} #{rank} {rank_symbol:<6} {data['filename']}")
+
+        print("\n" + "="*100)
+
+        # Summary: Best filter for each noise type
+        print("\n" + "="*100)
+        print(" SUMMARY: BEST FILTER FOR EACH NOISE TYPE")
+        print("="*100)
+
+        for noise in ['SP_5pct', 'SP_15pct', 'Gauss_std15', 'Gauss_std35']:
+            noise_data = [d for d in results_data if d['noise'] == noise]
+            noise_data.sort(key=lambda x: x['filtered_mse'])
+
+            if noise_data:
+                best = noise_data[0]
+                print(f"\n  {noise}:")
+                print(f"     Best Filter: {best['filter'].upper()}")
+                print(f"       MSE: {best['filtered_mse']:.2f} | PSNR: {best['filtered_psnr']:.2f} dB")
+
+        print("\n" + "="*100)
+
+    def print_detailed_data(self, results_data):
+        """Cetak data lengkap ke terminal (tanpa analisis)"""
+        print("\n" + "="*100)
+        print(" DATA LENGKAP 64 CITRA HASIL FILTER")
+        print("="*100 + "\n")
+
+        # Sort by filename
+        sorted_data = sorted(results_data, key=lambda x: x['filename'])
+
+        for idx, data in enumerate(sorted_data, 1):
+            print(f"{idx}. {data['filename']}")
+            print(f"   Citra: {data['image'].capitalize()} | Tipe: {data['type'].capitalize()} | Noise: {data['noise']} | Filter: {data['filter'].upper()}")
+            print(f"   MSE Noisy: {data['noisy_mse']:.4f} | PSNR Noisy: {data['noisy_psnr']:.4f} dB")
+            print(f"   MSE Filtered: {data['filtered_mse']:.4f} | PSNR Filtered: {data['filtered_psnr']:.4f} dB")
+            print(f"   Improvement → MSE: {data['noisy_mse'] - data['filtered_mse']:.4f} | PSNR: {data['filtered_psnr'] - data['noisy_psnr']:.4f} dB")
+            print("-" * 100)
+
+        # STATISTIK PERFORMA FILTER
+        print("\n" + "="*100)
+        print(" STATISTIK PERFORMA FILTER")
+        print("="*100 + "\n")
+
+        filter_stats = {}
+        for filt in ['min', 'max', 'median', 'mean']:
+            filt_data = [d for d in results_data if d['filter'] == filt]
+
+            total_mse = sum(d['filtered_mse'] for d in filt_data)
+            avg_mse = total_mse / len(filt_data)
+
+            total_psnr = sum(d['filtered_psnr'] for d in filt_data)
+            avg_psnr = total_psnr / len(filt_data)
+
+            total_improv_mse = sum(d['noisy_mse'] - d['filtered_mse'] for d in filt_data)
+            avg_improv_mse = total_improv_mse / len(filt_data)
+
+            total_improv_psnr = sum(d['filtered_psnr'] - d['noisy_psnr'] for d in filt_data)
+            avg_improv_psnr = total_improv_psnr / len(filt_data)
+
+            filter_stats[filt] = {
+                'avg_mse': avg_mse,
+                'avg_psnr': avg_psnr,
+                'avg_improv_mse': avg_improv_mse,
+                'avg_improv_psnr': avg_improv_psnr,
+                'count': len(filt_data)
+            }
+
+        sorted_filters = sorted(filter_stats.items(), key=lambda x: x[1]['avg_mse'])
+
+        print(f"{'Filter':<12} {'Avg MSE':<15} {'Avg PSNR':<15} {'Avg MSE Improv.':<18} {'Avg PSNR Improv.':<18} {'Rank'}")
+        print("-" * 100)
+
+        for rank, (filt, stats) in enumerate(sorted_filters, 1):
+            rank_symbol = '1' if rank == 1 else '2' if rank == 2 else '3' if rank == 3 else '  '
+            print(f"{filt.upper():<12} {stats['avg_mse']:<15.4f} {stats['avg_psnr']:<15.4f} "
+                  f"{stats['avg_improv_mse']:<18.4f} {stats['avg_improv_psnr']:<18.4f} #{rank} {rank_symbol}")
+
+        # KARAKTERISTIK NOISE
+        print("\n" + "="*100)
+        print(" KARAKTERISTIK NOISE")
+        print("="*100 + "\n")
+
+        for noise in ['SP_5pct', 'SP_15pct', 'Gauss_std15', 'Gauss_std35']:
+            noise_data = [d for d in results_data if d['noise'] == noise]
+            avg_noisy_mse = sum(d['noisy_mse'] for d in noise_data) / len(noise_data)
+            avg_noisy_psnr = sum(d['noisy_psnr'] for d in noise_data) / len(noise_data)
+
+            print(f"{noise:<15} → Avg Noisy MSE: {avg_noisy_mse:>10.4f} | Avg Noisy PSNR: {avg_noisy_psnr:>10.4f} dB")
+
+        print("\n" + "="*100)
+
+
+# ============================================================================
+# MAIN PROGRAM - MENGGUNAKAN FOTO ASLI 
+# ============================================================================
+
+if __name__ == "__main__":
+    # Inisialisasi
+    processor = ImageNoiseFilter()
+
+    print("="*80)
+    print("  PROGRAM PENAMBAHAN DAN PENGHILANGAN DERAU PADA CITRA")
+    print("    Implementasi Manual Tanpa Fungsi Library")
+    print("="*80)
+
+    print("\n INSTRUKSI:")
+    print("   1. Pastikan file 'landscape.jpg' dan 'portrait.jpg' ada di folder ini")
+    print("   2. Program akan menghasilkan 64 citra di folder 'output_images'")
+    print("   3. Estimasi waktu: 10-40 menit tergantung ukuran citra\n")
+
+    # Load citra ASLI dari file
+    try:
+        processor.load_image('landscape.jpg', 'landscape')
+        processor.load_image('portrait.jpg', 'portrait')
+    except Exception as e:
+        print(f"\n ERROR: {e}")
+        print("\n Pastikan file berikut ada di folder yang sama dengan program:")
+        print("   - landscape.jpg (foto pemandangan)")
+        print("   - portrait.jpg (foto objek dekat)")
+        print("\n File TIDAK ditemukan. Program berhenti.")
+        exit(1)
+
+    print("\n" + "="*80)
+    print(" STRUKTUR EKSPERIMEN:")
+    print("="*80)
+    print("  ├─ 2 citra awal (landscape, portrait)")
+    print("  ├─ Masing-masing: original (color) + grayscale = 4 citra")
+    print("  ├─ Setiap citra + 4 noise:")
+    print("  │  ├─ Salt & Pepper 5%")
+    print("  │  ├─ Salt & Pepper 15%")
+    print("  │  ├─ Gaussian std=15")
+    print("  │  └─ Gaussian std=35")
+    print("  ├─ Total citra berderau: 4 × 4 = 16 citra")
+    print("  ├─ Setiap citra berderau + 4 filter:")
+    print("  │  ├─ Min Filter (window 3×3)")
+    print("  │  ├─ Max Filter (window 3×3)")
+    print("  │  ├─ Median Filter (window 3×3)")
+    print("  │  └─ Mean Filter (window 3×3)")
+    print("  └─ Total hasil akhir: 16 × 4 = 64 citra")
+
+    print("\n" + "="*80)
+    print("  PENGATURAN:")
+    print("="*80)
+    print("  • Window size: 3×3")
+    print("  • Semua implementasi: 100% manual (no library functions)")
+    print("  • Output format: PNG (lossless)")
+    print("  • Evaluasi: MSE & PSNR")
+
+    # Konfirmasi
+    input("\n Tekan ENTER untuk memulai eksperimen...")
+
+    # Jalankan eksperimen lengkap
+    print("\n Memulai proses (ini akan memakan waktu)...\n")
+
+    results_data = processor.run_complete_experiment()
+
+    # Cetak tabel hasil
+    processor.print_results_table(results_data)
+
+    # Cetak data lengkap
+    processor.print_detailed_data(results_data)
+
+    print("\n" + "="*80)
+    print(" PROGRAM SELESAI!")
+    print("="*80)
+    print(f" Semua citra disimpan di folder: output_images/")
+    print(f" Total citra yang dihasilkan: 64 citra")
+    print(f"\n Struktur penamaan file:")
+    print(f"   {{image}}_{{type}}_{{noise}}_{{filter}}_filter.png")
+    print(f"   Contoh: landscape_color_SP_5pct_median_filter.png")
+    print("="*80 + "\n")
